@@ -1,24 +1,29 @@
 import numpy as np
 
 from .layers import Layer
+from .losses import Loss
+from .optim import Optimizer
 
 
 class Sequential(Layer):
-    """Последовательность слоёв с обучением на всей выборке или мини-батчах."""
+    """Соединяет слои в заданном порядке. Сама сеть тоже может быть слоем."""
 
-    def __init__(self, *layers):
+    def __init__(self, *layers: Layer):
         if not layers:
-            raise ValueError("В модели должен быть хотя бы один слой")
-        self.layers = []
-        for layer in layers:
-            if isinstance(layer, Sequential):
-                self.layers.extend(layer.layers)
-            else:
-                self.layers.append(layer)
-        if len(set(self.layers)) != len(self.layers):
+            raise ValueError("Добавьте в модель хотя бы один слой")
+        if not all(isinstance(layer, Layer) for layer in layers):
+            raise TypeError("Sequential принимает экземпляры Layer")
+        self.layers = layers
+        ids = [id(layer) for layer in self.modules()]
+        if len(set(ids)) != len(ids):
             raise ValueError(
-                "Каждый слой хранит свой вход. Создайте отдельные экземпляры"
+                "Слой запоминает вход. Создайте отдельный экземпляр для каждой позиции"
             )
+
+    def modules(self):
+        yield self
+        for layer in self.layers:
+            yield from layer.modules()
 
     def parameters(self):
         return tuple(p for layer in self.layers for p in layer.parameters())
@@ -33,18 +38,33 @@ class Sequential(Layer):
             grad = layer.backward(grad)
         return grad
 
-    def fit(self, x, y, *, loss, optimizer, epochs, batch_size=None, seed=None):
-        """Вернуть ошибку на всей обучающей выборке после каждой эпохи."""
-        x = np.asarray(x, dtype=float)
-        y = np.asarray(y, dtype=float)
-        if x.ndim != 2 or y.ndim != 2 or len(x) != len(y) or not len(x):
-            raise ValueError("Нужны матрицы X и Y с одинаковым ненулевым числом строк")
-        if optimizer.params != self.parameters():
+    def fit(
+        self,
+        x,
+        y,
+        *,
+        loss: Loss,
+        optimizer: Optimizer,
+        epochs: int,
+        batch_size: int | None = None,
+        seed: int | None = None,
+    ) -> list[float]:
+        """После каждой эпохи записывает ошибку на всей обучающей выборке."""
+        x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+        if x.ndim != 2 or y.ndim != 2 or not x.size or not y.size or len(x) != len(y):
+            raise ValueError(
+                "X и Y должны быть непустыми матрицами с одинаковым числом строк"
+            )
+        if set(optimizer.params) != set(self.parameters()):
             raise ValueError("Создайте оптимизатор с параметрами этой модели")
         if batch_size is None:
             batch_size = len(x)
-        if epochs < 1 or batch_size < 1:
-            raise ValueError("Число эпох и размер батча должны быть положительными")
+        for n in (epochs, batch_size):
+            if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1:
+                raise ValueError(
+                    "Число эпох и размер батча должны быть целыми и больше нуля"
+                )
+        batch_size = int(batch_size)
 
         rng = np.random.default_rng(seed)
         history = []

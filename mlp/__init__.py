@@ -1,5 +1,5 @@
 from .layers import Activation, Layer, Linear, Parameter, ReLU, Sigmoid, Tanh
-from .losses import MSELoss
+from .losses import Loss, MSELoss
 from .model import Sequential
 from .optim import SGD, Adam, Optimizer
 
@@ -8,6 +8,7 @@ __all__ = [
     "Adam",
     "Layer",
     "Linear",
+    "Loss",
     "MSELoss",
     "Optimizer",
     "Parameter",

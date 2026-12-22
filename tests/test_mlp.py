@@ -72,6 +72,50 @@ class TestMLP(unittest.TestCase):
         with self.assertRaises(ValueError):
             SGD([layer.weight, layer.weight], lr=0.1)
 
+    def test_nested_model_keeps_its_own_forward_and_backward(self):
+        class Double(Sequential):
+            def forward(self, x):
+                return 2 * super().forward(x)
+
+            def backward(self, grad):
+                return super().backward(2 * grad)
+
+        layer = Linear(1, 1)
+        layer.weight.data[:] = 3
+        model = Sequential(Double(layer), ReLU())
+        self.assertEqual(model.parameters(), layer.parameters())
+        assert_allclose(model([[4]]), [[24]])
+        assert_allclose(model.backward([[1]]), [[6]])
+        assert_allclose(layer.weight.grad, [[8]])
+
+    def test_custom_activation_cannot_change_shape(self):
+        with self.assertRaises(ValueError):
+            Activation(np.sum, np.ones_like)([[1, 2]])
+        activation = Activation(np.sin, lambda x: x.T)
+        activation([[1, 2]])
+        with self.assertRaises(ValueError):
+            activation.backward([[1, 1]])
+
+    def test_fit_rejects_another_models_optimizer(self):
+        model = Sequential(Linear(1, 1))
+        other = SGD(Linear(1, 1).parameters(), lr=0.1)
+        with self.assertRaises(ValueError):
+            model.fit([[1]], [[2]], loss=MSELoss(), optimizer=other, epochs=1)
+
+    def test_numpy_integer_sizes_do_not_overflow(self):
+        x = np.ones((160, 64))
+        with np.errstate(over="raise"):
+            model = Sequential(Linear(np.int8(64), np.int8(64), rng=7))
+            history = model.fit(
+                x,
+                x,
+                loss=MSELoss(),
+                optimizer=SGD(model.parameters(), lr=0.1),
+                epochs=1,
+                batch_size=np.int8(20),
+            )
+        self.assertTrue(np.isfinite(history[0]))
+
     def test_backward_requires_forward(self):
         for layer in (Linear(1, 1), Tanh()):
             with self.assertRaises(RuntimeError):
